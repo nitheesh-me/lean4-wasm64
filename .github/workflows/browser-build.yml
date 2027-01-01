@@ -276,6 +276,10 @@ jobs:
           cd "$RUNNER_TEMP/release"
           cp "$RUNNER_TEMP/build/image-packages.txt" .
           cp "$GITHUB_WORKSPACE/LICENSE" "$GITHUB_WORKSPACE/LICENSES" .
+          # The part of QED64 that a page needs to start Lean and talk to it.
+          mkdir -p client/public
+          cp -r "$GITHUB_WORKSPACE/qed64/lib" "$GITHUB_WORKSPACE/qed64/LICENSE" client/
+          cp -r "$GITHUB_WORKSPACE/qed64/public/workers" client/public/
           node - "$RUNNER_TEMP/build/inputs.json" <<'JS'
           const fs = require("node:fs"), e = process.env;
           const runtime = JSON.parse(fs.readFileSync("runtime/runtime-manifest.json"));
@@ -294,7 +298,7 @@ jobs:
           JS
           cat record.json
           mkdir -p "$RUNNER_TEMP/out"
-          tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -cf "$RUNNER_TEMP/out/lean-browser-${LEAN_TAG}.tar" runtime snapshots compare LICENSE LICENSES image-packages.txt record.json
+          tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -cf "$RUNNER_TEMP/out/lean-browser-${LEAN_TAG}.tar" runtime snapshots client compare LICENSE LICENSES image-packages.txt record.json
           tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -cf "$RUNNER_TEMP/out/lean-core-library-${LEAN_TAG}.tar" library LICENSE LICENSES record.json
           cp record.json "$RUNNER_TEMP/out/"
           cd "$RUNNER_TEMP/out" && sha256sum -- * | tee SHA256SUMS
