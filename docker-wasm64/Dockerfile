@@ -1,11 +1,14 @@
-FROM emscripten/emsdk:7.0.3 AS lean-emscripten-builder
+FROM emscripten/emsdk:7.0.3@sha256:703408bd4840c3e2be1a774b7887bd2f70371e4be59c797a3de04e5e09144a11 AS lean-emscripten-builder
 
-# Build the pure Lean 4 Emscripten compiler driver (FawadHa1der/lean-emscripten)
+# Build the pure Lean 4 Emscripten compiler driver (FawadHa1der/lean-emscripten, from our fork)
 # at a pinned commit using Lean v4.37.0 so the toolchain image carries zero
 # upstream Python Emscripten or Binaryen drivers.
-ARG LEAN_EMSCRIPTEN_REPO=https://github.com/FawadHa1der/lean-emscripten.git
+ARG LEAN_EMSCRIPTEN_REPO=https://github.com/nitheesh-me/lean-emscripten.git
 ARG LEAN_EMSCRIPTEN_COMMIT=8574357feb44dce92d509d46b5352b6830e242d1
 ARG LEAN_EMSCRIPTEN_TOOLCHAIN=leanprover/lean4:v4.37.0
+# The official release archive of that toolchain, by checksum, instead of elan's install script.
+ARG LEAN_ARCHIVE=https://github.com/leanprover/lean4/releases/download/v4.37.0/lean-4.37.0-linux.tar.zst
+ARG LEAN_ARCHIVE_SHA256=7b808df6098591a7f3ce1d473e7a6d55043683fc9fb35242db744ce871f25a43
 
 RUN --mount=type=secret,id=extra_ca,target=/run/secrets/extra_ca \
     apt-get update \
@@ -13,13 +16,16 @@ RUN --mount=type=secret,id=extra_ca,target=/run/secrets/extra_ca \
       ca-certificates \
       curl \
       git \
+      zstd \
  && rm -rf /var/lib/apt/lists/* \
  && if [ -s /run/secrets/extra_ca ]; then \
       cp /run/secrets/extra_ca /etc/ssl/certs/ca-certificates.crt; \
     fi \
- && curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
-      | sh -s -- -y --default-toolchain "${LEAN_EMSCRIPTEN_TOOLCHAIN}" \
- && export PATH="/root/.elan/bin:${PATH}" \
+ && curl -sSfL -o /tmp/lean.tar.zst "${LEAN_ARCHIVE}" \
+ && echo "${LEAN_ARCHIVE_SHA256}  /tmp/lean.tar.zst" | sha256sum -c - \
+ && mkdir -p /opt/lean \
+ && tar --zstd -xf /tmp/lean.tar.zst -C /opt/lean --strip-components=1 \
+ && export PATH="/opt/lean/bin:${PATH}" \
  && git clone "${LEAN_EMSCRIPTEN_REPO}" /src-le \
  && git -C /src-le checkout --detach "${LEAN_EMSCRIPTEN_COMMIT}" \
  && printf '%s\n' "${LEAN_EMSCRIPTEN_TOOLCHAIN}" > /src-le/lean-toolchain \
@@ -29,14 +35,15 @@ RUN --mount=type=secret,id=extra_ca,target=/run/secrets/extra_ca \
  && cp -f /src-le/.lake/build/bin/lean-emscripten /out-le/.lake/build/bin/lean-emscripten \
  && cp -a /src-le/scripts /out-le/scripts \
  && cp -a /src-le/cmake /out-le/cmake \
- && rm -rf /src-le /root/.elan
+ && rm -rf /src-le /opt/lean /tmp/lean.tar.zst
 
-FROM emscripten/emsdk:7.0.3
+FROM emscripten/emsdk:7.0.3@sha256:703408bd4840c3e2be1a774b7887bd2f70371e4be59c797a3de04e5e09144a11
 
 # Native stage0/stage1/stage2 need host libuv >= 1.50 (Lean v4.37.0 uses UV_ENOEXEC
 # and pins libuv v1.53.0; Ubuntu 24.04's libuv1-dev is 1.48.0). The wasm stage builds
 # its own patched libuv v1.53.0 through lean-emscripten.
 ARG LIBUV_VERSION=v1.53.0
+ARG LIBUV_COMMIT=840404ce8ba7cc0204be52389a6cfff9f2c90fb6
 RUN --mount=type=secret,id=extra_ca,target=/run/secrets/extra_ca \
     apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -47,6 +54,7 @@ RUN --mount=type=secret,id=extra_ca,target=/run/secrets/extra_ca \
  && CA_ENV="" \
  && if [ -s /run/secrets/extra_ca ]; then CA_ENV="GIT_SSL_CAINFO=/run/secrets/extra_ca"; fi \
  && env ${CA_ENV} git clone --depth 1 --branch "${LIBUV_VERSION}" https://github.com/libuv/libuv.git /tmp/libuv \
+ && test "$(git -C /tmp/libuv rev-parse HEAD)" = "${LIBUV_COMMIT}" \
  && cmake -S /tmp/libuv -B /tmp/libuv/build \
       -DCMAKE_BUILD_TYPE=Release \
       -DCMAKE_INSTALL_PREFIX=/usr/local \
